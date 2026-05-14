@@ -568,11 +568,26 @@ class FrigateApp:
                 password_hash = hash_password(
                     password, iterations=self.config.auth.hash_iterations
                 )
-                User.replace(
-                    username="admin",
-                    role="admin",
-                    password_hash=password_hash,
-                    notification_tokens=[],
+                # SQLite supports `INSERT OR REPLACE` (Model.replace()); PG
+                # does not, and peewee raises:
+                #   "The only supported actions for conflict resolution
+                #    with Postgresql are 'ignore' or 'update'."
+                # Use an explicit ON CONFLICT DO UPDATE which works on both
+                # backends.
+                User.insert(
+                    {
+                        User.username: "admin",
+                        User.role: "admin",
+                        User.password_hash: password_hash,
+                        User.notification_tokens: [],
+                    }
+                ).on_conflict(
+                    conflict_target=[User.username],
+                    update={
+                        User.role: "admin",
+                        User.password_hash: password_hash,
+                        User.notification_tokens: [],
+                    },
                 ).execute()
 
                 logger.info("********************************************************")

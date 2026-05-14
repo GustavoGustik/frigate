@@ -140,14 +140,25 @@ def make_migration_db(cfg: DatabaseConfig):
 def prepare_postgres_for_migrations(db) -> None:
     """
     Frigate's migration files use SQLite-flavoured DDL — types like
-    ``DATETIME``, ``JSON``, and ``REAL`` are SQLite-specific spellings.
-    PostgreSQL doesn't know ``DATETIME``; the others happen to match real
-    PG types (``json``, ``real``) but are inconsistent.
+    ``DATETIME``, ``JSON``, ``REAL`` and ``BLOB`` are SQLite-specific
+    spellings. PostgreSQL doesn't know ``DATETIME``/``BLOB``; the others
+    happen to match real PG types (``json``, ``real``) but are inconsistent.
 
-    Rather than fork every migration to branch on backend, register
-    PG ``DOMAIN`` types that alias the SQLite spellings to their PG
-    equivalents. This makes every existing ``CREATE TABLE ...
-    "ts" DATETIME ...`` statement work unchanged.
+    Rather than fork every migration to branch on backend, register PG
+    ``DOMAIN`` types that alias the SQLite spellings to PG equivalents.
+    This makes every existing ``CREATE TABLE ... "ts" DATETIME ...``
+    statement work unchanged.
+
+    Note on ``datetime`` -> ``double precision``: Frigate's application
+    code stores Unix-epoch *floats* (``time.time()``) in ``DateTimeField``
+    columns. SQLite accepted that silently (no type coercion). If the
+    domain aliased to ``timestamp`` the app would crash in `events.maintainer`
+    with ``operator does not exist: datetime + integer`` and
+    ``UPDATE reviewsegment SET end_time = 1778…  -- numeric vs datetime``.
+    Aliasing to ``double precision`` preserves SQLite's semantics — Frigate
+    can keep doing arithmetic on the values without per-column casts.
+    This was confirmed end-to-end on a Mac mini live-camera soak
+    (see ``docs/LIVE-E2E.md`` in the consumer repo).
 
     ``CREATE DOMAIN IF NOT EXISTS`` was added in PG 17, so we issue a
     DO block instead for compatibility back to PG 10.
@@ -157,7 +168,7 @@ def prepare_postgres_for_migrations(db) -> None:
         """
         DO $$ BEGIN
             IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'datetime') THEN
-                CREATE DOMAIN datetime AS timestamp;
+                CREATE DOMAIN datetime AS double precision;
             END IF;
             IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'blob') THEN
                 CREATE DOMAIN blob AS bytea;

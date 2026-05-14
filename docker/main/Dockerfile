@@ -353,10 +353,32 @@ RUN npm run build \
     && mv dist/BASE_PATH/monacoeditorwork/* dist/assets/ \
     && rm -rf dist/BASE_PATH
 
+# Generate frigate/version.py so direct `docker buildx build` (bypassing
+# `make version`) still produces a runnable image. Upstream's Makefile
+# generates this file with the real Git commit hash and bakes it into
+# the build context before invoking buildkit. Building without that step
+# leaves /opt/frigate/frigate/version.py missing and Frigate dies at
+# import with "ModuleNotFoundError: No module named 'frigate.version'".
+# The postgresql-spike validation on the Mac mini hit exactly that.
+# Prefer `make version` for accurate provenance; this fallback stage
+# keeps direct buildx builds working too. The Makefile-generated
+# version.py (if any) is overlaid back on top in the `frigate` stage
+# below via `COPY frigate frigate/`, so make-built images keep their
+# real hash.
+FROM debian:12-slim AS frigate-version-stage
+ARG FRIGATE_VERSION=0.18.0-unknown
+RUN mkdir -p /work \
+ && printf 'VERSION = "%s"\n' "${FRIGATE_VERSION}" > /work/version.py
+
 # Collect final files in a single layer
 FROM scratch AS rootfs
 
 WORKDIR /opt/frigate/
+# Fallback first: ensures version.py exists even when buildkit is invoked
+# directly (no `make version` step).
+COPY --from=frigate-version-stage /work/version.py frigate/version.py
+# Then the real source — if the host pre-ran `make version`, the
+# pre-generated frigate/version.py overwrites the fallback above.
 COPY frigate frigate/
 COPY migrations migrations/
 COPY --from=web-build /work/dist/ web/
