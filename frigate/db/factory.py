@@ -12,7 +12,7 @@ parameters.
 """
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import Tuple
 from urllib.parse import urlparse
 
 from playhouse.db_url import connect as peewee_connect
@@ -25,14 +25,11 @@ SQLITE_SCHEMES = {"sqlite", "sqliteext", "sqliteqext"}
 POSTGRES_SCHEMES = {"postgres", "postgresql", "psql"}
 
 
-def _is_postgres(cfg: DatabaseConfig) -> bool:
+def is_postgres(cfg: DatabaseConfig) -> bool:
+    """True when the configured database URL points at PostgreSQL."""
     if not cfg.url:
         return False
     return urlparse(cfg.url).scheme in POSTGRES_SCHEMES
-
-
-def is_postgres(cfg: DatabaseConfig) -> bool:
-    return _is_postgres(cfg)
 
 
 def make_db(
@@ -51,7 +48,7 @@ def make_db(
     The caller is responsible for setting model `Meta.database` (peewee
     `bind` or `database_proxy.initialize()`).
     """
-    if _is_postgres(cfg):
+    if is_postgres(cfg):
         # PostgreSQL path — community / experimental.
         # Map a few SQLite pragmas to PG equivalents where reasonable;
         # ignore the rest.
@@ -94,7 +91,7 @@ def make_db(
 
 def make_migration_db(cfg: DatabaseConfig):
     """A throwaway connection used just to run peewee_migrate."""
-    if _is_postgres(cfg):
+    if is_postgres(cfg):
         from playhouse.postgres_ext import PostgresqlExtDatabase  # noqa: F401
 
         parsed = urlparse(cfg.url)
