@@ -13,6 +13,7 @@ from playhouse.sqlite_ext import SqliteExtDatabase
 
 from frigate.config import CameraConfig, FrigateConfig, RetainModeEnum
 from frigate.const import CACHE_DIR, CLIPS_DIR, MAX_WAL_SIZE, RECORD_DIR
+from frigate.db.factory import is_postgres
 from frigate.models import Previews, Recordings, ReviewSegment, UserReviewStatus
 from frigate.util.builtin import clear_and_unlink
 from frigate.util.media import remove_empty_directories
@@ -54,9 +55,18 @@ class RecordingCleanup(threading.Thread):
 
         # with auto checkpoint most users should never hit this
 
-        if (
-            os.stat(f"{self.config.database.path}-wal").st_size / (1024 * 1024)
-        ) > MAX_WAL_SIZE:
+        # PostgreSQL spike: WAL-checkpoint is a SQLite concept. PG has its
+        # own WAL managed by the server (and archive/replication tooling);
+        # skip this entire path on PG backends. Also avoids stat()'ing a
+        # `<path>-wal` sidecar file that won't exist.
+        if is_postgres(self.config.database):
+            return
+
+        wal_path = f"{self.config.database.path}-wal"
+        if not os.path.exists(wal_path):
+            return
+
+        if (os.stat(wal_path).st_size / (1024 * 1024)) > MAX_WAL_SIZE:
             db = SqliteExtDatabase(self.config.database.path)
             db.execute_sql("PRAGMA wal_checkpoint(TRUNCATE);")
             db.close()
