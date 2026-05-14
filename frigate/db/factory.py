@@ -12,6 +12,7 @@ parameters.
 """
 from __future__ import annotations
 
+import logging
 from typing import Tuple
 from urllib.parse import urlparse
 
@@ -19,6 +20,8 @@ from playhouse.db_url import connect as peewee_connect
 
 from frigate.config.database import DatabaseConfig
 from frigate.db.sqlitevecq import SqliteVecQueueDatabase
+
+logger = logging.getLogger(__name__)
 
 
 SQLITE_SCHEMES = {"sqlite", "sqliteext", "sqliteqext"}
@@ -65,14 +68,27 @@ def make_db(
             stale_timeout=300,
             register_hstore=False,
         )
-        # Vec extension is SQLite-only (sqlite-vec). For PostgreSQL the
-        # equivalent would be `pgvector` — separate port, deferred.
+        # Vector storage on PostgreSQL is pgvector. The actual schema (and
+        # the ``CREATE EXTENSION IF NOT EXISTS vector`` call) happens
+        # inside ``frigate.db.embeddings_store.create_tables`` when the
+        # embeddings subsystem starts. We just log a hint here so a
+        # missing pgvector install surfaces clearly.
         if load_vec_extension:
-            raise RuntimeError(
-                "semantic_search.enabled=True is not yet supported on PostgreSQL. "
-                "Set semantic_search.enabled=False or use the SQLite backend. "
-                "Tracked work: port sqlite-vec virtual tables to pgvector."
+            logger.warning(
+                "semantic_search.enabled=True on PostgreSQL: ensure the "
+                "pgvector extension is installed on the target database. "
+                "See https://github.com/pgvector/pgvector#installation. "
+                "The frigate.db.embeddings_store module will issue "
+                "`CREATE EXTENSION IF NOT EXISTS vector;` on first use."
             )
+            try:
+                from pgvector.psycopg2 import register_vector  # type: ignore[import-not-found]  # noqa: F401
+            except Exception:
+                logger.warning(
+                    "Optional dependency `pgvector` (Python adapter) is not "
+                    "installed. Falling back to string vector literals — "
+                    "install with `pip install pgvector` for best perf."
+                )
         return db, "postgres"
 
     # Default: SQLite via the existing wrapper
