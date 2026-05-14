@@ -27,6 +27,10 @@ peewee_migrate == 1.14.*
 # when the config supplies a postgres:// URL. Adding ~3 MB to the image
 # is the cost of carrying the dep; the SQLite default path is unaffected.
 psycopg2-binary == 2.9.*
+# pgvector python adapter (optional). When present, embedding vectors
+# are sent as numpy arrays via psycopg2's adapter registry. When absent,
+# frigate.db.embeddings_store falls back to string vector literals.
+pgvector == 0.3.*
 psutil == 7.1.*
 pydantic == 2.10.*
 git+https://github.com/fbcotter/py3nvml#egg=py3nvml
