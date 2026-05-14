@@ -28,15 +28,32 @@ from frigate.models import Recordings
 SQL = pw.SQL
 
 
+def _is_postgres(database) -> bool:
+    """Detect a PostgreSQL-backed peewee database without importing the
+    optional driver (psycopg2). Keeps this migration importable on
+    SQLite-only installs."""
+    return "postgres" in type(database).__name__.lower()
+
+
 def migrate(migrator, database, fake=False, **kwargs):
     migrator.add_fields(
         Recordings,
         objects=pw.IntegerField(null=True),
         motion=pw.IntegerField(null=True),
     )
-    migrator.sql(
-        'CREATE INDEX "recordings_activity" ON "recordings" ("camera", "start_time" DESC, "regions")'
-    )
+    # PostgreSQL spike: this index references the "regions" column, but
+    # that column isn't created until migration 023_add_regions. SQLite
+    # accepts the DDL anyway (column references in indexes are validated
+    # lazily); PG validates immediately and rejects it. On PG we defer
+    # creation to migration 023; on SQLite we keep the original behaviour
+    # so the existing on-disk DB schema is unchanged.
+    if _is_postgres(database):
+        # The matching CREATE INDEX is issued in 023_add_regions on PG.
+        pass
+    else:
+        migrator.sql(
+            'CREATE INDEX "recordings_activity" ON "recordings" ("camera", "start_time" DESC, "regions")'
+        )
 
 
 def rollback(migrator, database, fake=False, **kwargs):

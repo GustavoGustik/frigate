@@ -28,11 +28,25 @@ from frigate.models import Recordings
 SQL = pw.SQL
 
 
+def _is_postgres(database) -> bool:
+    """Detect a PostgreSQL-backed peewee database without importing the
+    optional driver."""
+    return "postgres" in type(database).__name__.lower()
+
+
 def migrate(migrator, database, fake=False, **kwargs):
     migrator.add_fields(
         Recordings,
         regions=pw.IntegerField(null=True),
     )
+    # PostgreSQL spike: matching counterpart to 006_add_motion_active_objects.
+    # The "recordings_activity" index references the "regions" column we
+    # just added; on PG it could not be created in 006 (column did not
+    # exist yet), so create it here instead. SQLite already has the index.
+    if _is_postgres(database):
+        migrator.sql(
+            'CREATE INDEX IF NOT EXISTS "recordings_activity" ON "recordings" ("camera", "start_time" DESC, "regions")'
+        )
 
 
 def rollback(migrator, database, fake=False, **kwargs):
