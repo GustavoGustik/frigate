@@ -27,9 +27,12 @@ SQL = pw.SQL
 
 
 def migrate(migrator, database, fake=False, **kwargs):
+    # PostgreSQL spike: `user` is a reserved keyword in PG and must be
+    # quoted. SQLite accepts the bare identifier, but quoting it works on
+    # both backends, so unconditionally double-quote.
     migrator.sql(
         """
-        ALTER TABLE user ADD COLUMN password_changed_at DATETIME NULL
+        ALTER TABLE "user" ADD COLUMN password_changed_at DATETIME NULL
         """
     )
 
@@ -37,6 +40,6 @@ def migrate(migrator, database, fake=False, **kwargs):
 def rollback(migrator, database, fake=False, **kwargs):
     migrator.sql(
         """
-        ALTER TABLE user DROP COLUMN password_changed_at
+        ALTER TABLE "user" DROP COLUMN password_changed_at
         """
     )
