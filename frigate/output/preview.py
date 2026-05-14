@@ -30,7 +30,7 @@ FOLDER_PREVIEW_FRAMES = "preview_frames"
 PREVIEW_CACHE_DIR = os.path.join(CACHE_DIR, FOLDER_PREVIEW_FRAMES)
 PREVIEW_SEGMENT_DURATION = 3600  # one hour
 # important to have lower keyframe to maintain scrubbing performance
-PREVIEW_KEYFRAME_INTERVAL = 40
+PREVIEW_KEYFRAME_INTERVAL = 8
 PREVIEW_HEIGHT = 180
 PREVIEW_QUALITY_WEBP = {
     RecordQualityEnum.very_low: 70,
