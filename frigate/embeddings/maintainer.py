@@ -108,8 +108,8 @@ class EmbeddingMaintainer(threading.Thread):
 
         # Configure Frigate DB (PostgreSQL spike: factory routes by URL).
         # Vec extension is requested only when semantic_search is enabled.
-        # The factory will refuse load_vec_extension=True on a PostgreSQL
-        # URL, which is the intended behaviour until the pgvector port lands.
+        # On PG this signals that the pgvector adapter should be set up;
+        # on SQLite it loads the sqlite-vec native extension.
         db, _backend = make_db(
             config.database,
             timeout=max(
