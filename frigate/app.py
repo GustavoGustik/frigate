@@ -179,7 +179,18 @@ class FrigateApp:
         self.timeline_queue: Queue = mp.Queue()
 
     def init_database(self) -> None:
+        # PostgreSQL spike: factory routes by URL scheme; capture whether
+        # we're on Postgres so we can skip SQLite-specific maintenance
+        # below (manual VACUUM, .vacuum sentinel handling).
+        from frigate.db.factory import is_postgres, make_migration_db
+
+        pg = is_postgres(self.config.database)
+
         def vacuum_db(db: SqliteExtDatabase) -> None:
+            # PG has autovacuum; manual VACUUM at startup would block and
+            # is not how PG maintenance is supposed to be triggered.
+            if pg:
+                return
             logger.info("Running database vacuum")
             db.execute_sql("VACUUM;")
 
@@ -189,9 +200,7 @@ class FrigateApp:
             except PermissionError:
                 logger.error("Unable to write to /config to save DB state")
 
-        # Migrate DB schema (PostgreSQL spike: factory routes by URL scheme)
-        from frigate.db.factory import make_migration_db
-
+        # Migrate DB schema
         migrate_db = make_migration_db(self.config.database)
 
         # Run migrations
@@ -199,11 +208,20 @@ class FrigateApp:
         router = Router(migrate_db)
 
         if len(router.diff) > 0:
-            logger.info("Making backup of DB before migrations...")
-            shutil.copyfile(
-                self.config.database.path,
-                self.config.database.path.replace("frigate.db", "backup.db"),
-            )
+            # PostgreSQL spike: file-level copy only meaningful for SQLite.
+            # PG backups are the operator's responsibility (pg_dump,
+            # pg_basebackup, replication snapshots, etc.).
+            if not pg:
+                logger.info("Making backup of DB before migrations...")
+                shutil.copyfile(
+                    self.config.database.path,
+                    self.config.database.path.replace("frigate.db", "backup.db"),
+                )
+            else:
+                logger.info(
+                    "Skipping pre-migration file backup on PostgreSQL backend "
+                    "(use pg_dump / pg_basebackup externally)."
+                )
 
         router.run()
 
