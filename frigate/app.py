@@ -189,8 +189,10 @@ class FrigateApp:
             except PermissionError:
                 logger.error("Unable to write to /config to save DB state")
 
-        # Migrate DB schema
-        migrate_db = SqliteExtDatabase(self.config.database.path)
+        # Migrate DB schema (PostgreSQL spike: factory routes by URL scheme)
+        from frigate.db.factory import make_migration_db
+
+        migrate_db = make_migration_db(self.config.database)
 
         # Run migrations
         del logging.getLogger("peewee_migrate").handlers[:]
@@ -258,18 +260,16 @@ class FrigateApp:
     def bind_database(self) -> None:
         """Bind db to the main process."""
         # NOTE: all db accessing processes need to be created before the db can be bound to the main process
-        self.db = SqliteVecQueueDatabase(
-            self.config.database.path,
-            pragmas={
-                "auto_vacuum": "FULL",  # Does not defragment database
-                "cache_size": -512 * 1000,  # 512MB of cache,
-                "synchronous": "NORMAL",  # Safe when using WAL https://www.sqlite.org/pragma.html#pragma_synchronous
-            },
-            timeout=max(
-                60,
-                10
-                * len([c for c in self.config.cameras.values() if c.enabled_in_config]),
-            ),
+        # PostgreSQL spike: factory chooses SQLite vs Postgres by URL scheme.
+        from frigate.db.factory import make_db
+
+        cam_timeout = max(
+            60,
+            10 * len([c for c in self.config.cameras.values() if c.enabled_in_config]),
+        )
+        self.db, self.db_backend = make_db(
+            self.config.database,
+            timeout=cam_timeout,
             load_vec_extension=self.config.semantic_search.enabled,
         )
         models = [
