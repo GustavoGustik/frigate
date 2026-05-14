@@ -346,6 +346,9 @@ COPY web/package.json web/package-lock.json ./
 RUN npm install
 
 COPY web/ ./
+# Increase Node heap to avoid OOM on memory-constrained hosts (e.g. Docker
+# Desktop on Apple Silicon dev boxes, which defaults to ~8 GiB total VM RAM).
+ENV NODE_OPTIONS="--max-old-space-size=6144"
 RUN npm run build \
     && mv dist/BASE_PATH/monacoeditorwork/* dist/assets/ \
     && rm -rf dist/BASE_PATH
