@@ -31,21 +31,44 @@ from frigate.models import User, UserReviewStatus
 SQL = pw.SQL
 
 
+def _is_postgres(database) -> bool:
+    """Detect a PostgreSQL-backed peewee database without importing the
+    optional driver (psycopg2). Inspecting the class name keeps this
+    migration importable on SQLite-only installs."""
+    return "postgres" in type(database).__name__.lower()
+
+
 def migrate(migrator, database, fake=False, **kwargs):
     User._meta.database = database
     UserReviewStatus._meta.database = database
 
-    migrator.sql(
-        """
-        CREATE TABLE IF NOT EXISTS "userreviewstatus" (
-            "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-            "user_id" VARCHAR(30) NOT NULL,
-            "review_segment_id" VARCHAR(30) NOT NULL,
-            "has_been_reviewed" INTEGER NOT NULL DEFAULT 0,
-            FOREIGN KEY ("review_segment_id") REFERENCES "reviewsegment" ("id") ON DELETE CASCADE
+    # PostgreSQL spike: SQLite's `INTEGER PRIMARY KEY AUTOINCREMENT` is
+    # SQLite-specific syntax. On PG the equivalent is `GENERATED ALWAYS
+    # AS IDENTITY` (SQL standard, PG 10+). Branch on backend.
+    if _is_postgres(database):
+        migrator.sql(
+            """
+            CREATE TABLE IF NOT EXISTS "userreviewstatus" (
+                "id" INTEGER NOT NULL PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+                "user_id" VARCHAR(30) NOT NULL,
+                "review_segment_id" VARCHAR(30) NOT NULL,
+                "has_been_reviewed" INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY ("review_segment_id") REFERENCES "reviewsegment" ("id") ON DELETE CASCADE
+            )
+            """
         )
-        """
-    )
+    else:
+        migrator.sql(
+            """
+            CREATE TABLE IF NOT EXISTS "userreviewstatus" (
+                "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                "user_id" VARCHAR(30) NOT NULL,
+                "review_segment_id" VARCHAR(30) NOT NULL,
+                "has_been_reviewed" INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY ("review_segment_id") REFERENCES "reviewsegment" ("id") ON DELETE CASCADE
+            )
+            """
+        )
 
     # Add unique index on (user_id, review_segment_id)
     migrator.sql(
