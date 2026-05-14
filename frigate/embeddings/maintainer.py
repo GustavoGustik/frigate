@@ -59,7 +59,7 @@ from frigate.data_processing.real_time.license_plate import (
     LicensePlateRealTimeProcessor,
 )
 from frigate.data_processing.types import DataProcessorMetrics, PostProcessDataEnum
-from frigate.db.sqlitevecq import SqliteVecQueueDatabase
+from frigate.db.factory import make_db
 from frigate.events.types import (
     EventStateEnum,
     EventTypeEnum,
@@ -106,18 +106,16 @@ class EmbeddingMaintainer(threading.Thread):
         )
         self.enrichment_config_subscriber = ConfigSubscriber("config/")
 
-        # Configure Frigate DB
-        db = SqliteVecQueueDatabase(
-            config.database.path,
-            pragmas={
-                "auto_vacuum": "FULL",  # Does not defragment database
-                "cache_size": -512 * 1000,  # 512MB of cache
-                "synchronous": "NORMAL",  # Safe when using WAL https://www.sqlite.org/pragma.html#pragma_synchronous
-            },
+        # Configure Frigate DB (PostgreSQL spike: factory routes by URL).
+        # Vec extension is requested only when semantic_search is enabled.
+        # The factory will refuse load_vec_extension=True on a PostgreSQL
+        # URL, which is the intended behaviour until the pgvector port lands.
+        db, _backend = make_db(
+            config.database,
             timeout=max(
                 60, 10 * len([c for c in config.cameras.values() if c.enabled])
             ),
-            load_vec_extension=True,
+            load_vec_extension=config.semantic_search.enabled,
         )
         models = [Event, Recordings, ReviewSegment, Trigger]
         db.bind(models)
