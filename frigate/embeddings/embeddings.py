@@ -207,6 +207,10 @@ class Embeddings:
         embedding = self.vision_embedding([thumbnail])[0]
 
         if upsert:
+            # PostgreSQL spike: SQLite-only path. `vec_thumbnails` is a
+            # sqlite-vec virtual table; PG support will require pgvector
+            # and ON CONFLICT (id) DO UPDATE … syntax. Deferred until the
+            # pgvector port lands.
             self.db.execute_sql(
                 """
                 INSERT OR REPLACE INTO vec_thumbnails(id, thumbnail_embedding)
@@ -257,6 +261,9 @@ class Embeddings:
                 items.append(serialize(embeddings[i]))
                 self.image_eps.update()
 
+            # PostgreSQL spike: SQLite-only path (sqlite-vec virtual table).
+            # PG port: replace with INSERT … ON CONFLICT (id) DO UPDATE …
+            # against a pgvector-backed table. Deferred.
             self.db.execute_sql(
                 """
                 INSERT OR REPLACE INTO vec_thumbnails(id, thumbnail_embedding)
@@ -277,6 +284,9 @@ class Embeddings:
         embedding = self.text_embedding([description])[0]
 
         if upsert:
+            # PostgreSQL spike: SQLite-only path (sqlite-vec virtual table).
+            # PG port: replace with INSERT … ON CONFLICT (id) DO UPDATE …
+            # against a pgvector-backed table. Deferred.
             self.db.execute_sql(
                 """
                 INSERT OR REPLACE INTO vec_descriptions(id, description_embedding)
@@ -309,6 +319,9 @@ class Embeddings:
                 items.append(serialize(embeddings[i]))
                 self.text_eps.update()
 
+            # PostgreSQL spike: SQLite-only path (sqlite-vec virtual table).
+            # PG port: replace with INSERT … ON CONFLICT (id) DO UPDATE …
+            # against a pgvector-backed table. Deferred.
             self.db.execute_sql(
                 """
                 INSERT OR REPLACE INTO vec_descriptions(id, description_embedding)
