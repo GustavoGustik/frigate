@@ -4,6 +4,8 @@ from typing import Any
 
 from playhouse.sqliteq import SqliteQueueDatabase
 
+from frigate.db import embeddings_store
+
 
 class SqliteVecQueueDatabase(SqliteQueueDatabase):
     def __init__(
@@ -40,33 +42,22 @@ class SqliteVecQueueDatabase(SqliteQueueDatabase):
 
         conn.create_function("REGEXP", 2, regexp)
 
+    # ---- Embeddings hooks -------------------------------------------------
+    # Thin wrappers that delegate to ``frigate.db.embeddings_store`` so the
+    # exact same call sites work against either SQLite (sqlite-vec virtual
+    # tables) or PostgreSQL (pgvector). On a SQLite database (this class)
+    # the store dispatches to the legacy ``vec0`` path, preserving byte-for
+    # -byte behaviour with the pre-refactor implementation.
+
     def delete_embeddings_thumbnail(self, event_ids: list[str]) -> None:
-        ids = ",".join(["?" for _ in event_ids])
-        self.execute_sql(f"DELETE FROM vec_thumbnails WHERE id IN ({ids})", event_ids)
+        embeddings_store.delete(self, event_ids, kind="thumb")
 
     def delete_embeddings_description(self, event_ids: list[str]) -> None:
-        ids = ",".join(["?" for _ in event_ids])
-        self.execute_sql(f"DELETE FROM vec_descriptions WHERE id IN ({ids})", event_ids)
+        embeddings_store.delete(self, event_ids, kind="desc")
 
     def drop_embeddings_tables(self) -> None:
-        self.execute_sql("""
-            DROP TABLE vec_descriptions;
-        """)
-        self.execute_sql("""
-            DROP TABLE vec_thumbnails;
-        """)
+        embeddings_store.drop_tables(self)
 
     def create_embeddings_tables(self) -> None:
-        """Create vec0 virtual table for embeddings"""
-        self.execute_sql("""
-            CREATE VIRTUAL TABLE IF NOT EXISTS vec_thumbnails USING vec0(
-                id TEXT PRIMARY KEY,
-                thumbnail_embedding FLOAT[768] distance_metric=cosine
-            );
-        """)
-        self.execute_sql("""
-            CREATE VIRTUAL TABLE IF NOT EXISTS vec_descriptions USING vec0(
-                id TEXT PRIMARY KEY,
-                description_embedding FLOAT[768] distance_metric=cosine
-            );
-        """)
+        """Create the embedding tables/indexes (vec0 virtual tables on SQLite)."""
+        embeddings_store.create_tables(self)
