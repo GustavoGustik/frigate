@@ -22,6 +22,11 @@ paho-mqtt == 2.1.*
 pandas == 2.2.*
 peewee == 3.17.*
 peewee_migrate == 1.14.*
+# PostgreSQL backend (experimental, optional at runtime):
+# only the peewee.playhouse.db_url connector imports psycopg2, and only
+# when the config supplies a postgres:// URL. Adding ~3 MB to the image
+# is the cost of carrying the dep; the SQLite default path is unaffected.
+psycopg2-binary == 2.9.*
 psutil == 7.1.*
 pydantic == 2.10.*
 git+https://github.com/fbcotter/py3nvml#egg=py3nvml
