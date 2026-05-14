@@ -22,6 +22,7 @@ from frigate.const import (
     UPDATE_MODEL_STATE,
 )
 from frigate.data_processing.types import DataProcessorMetrics
+from frigate.db import embeddings_store
 from frigate.db.sqlitevecq import SqliteVecQueueDatabase
 from frigate.models import Event, Trigger
 from frigate.types import ModelStatusTypesEnum
@@ -207,17 +208,9 @@ class Embeddings:
         embedding = self.vision_embedding([thumbnail])[0]
 
         if upsert:
-            # PostgreSQL spike: SQLite-only path. `vec_thumbnails` is a
-            # sqlite-vec virtual table; PG support will require pgvector
-            # and ON CONFLICT (id) DO UPDATE … syntax. Deferred until the
-            # pgvector port lands.
-            self.db.execute_sql(
-                """
-                INSERT OR REPLACE INTO vec_thumbnails(id, thumbnail_embedding)
-                VALUES(?, ?)
-                """,
-                (event_id, serialize(embedding)),
-            )
+            # Backend-agnostic: routes to sqlite-vec virtual tables on
+            # SQLite, pgvector on PostgreSQL. See frigate.db.embeddings_store.
+            embeddings_store.upsert_thumbnail(self.db, event_id, embedding)
 
         self.image_inference_speed.update(datetime.datetime.now().timestamp() - start)
         self.image_eps.update()
@@ -255,22 +248,13 @@ class Embeddings:
         embeddings = self.vision_embedding(valid_thumbs)
 
         if upsert:
-            items = []
+            batch: list[tuple[str, bytes]] = []
             for i in range(len(valid_ids)):
-                items.append(valid_ids[i])
-                items.append(serialize(embeddings[i]))
+                batch.append((valid_ids[i], serialize(embeddings[i])))
                 self.image_eps.update()
 
-            # PostgreSQL spike: SQLite-only path (sqlite-vec virtual table).
-            # PG port: replace with INSERT … ON CONFLICT (id) DO UPDATE …
-            # against a pgvector-backed table. Deferred.
-            self.db.execute_sql(
-                """
-                INSERT OR REPLACE INTO vec_thumbnails(id, thumbnail_embedding)
-                VALUES {}
-                """.format(", ".join(["(?, ?)"] * len(valid_ids))),
-                items,
-            )
+            # Backend-agnostic: see frigate.db.embeddings_store.
+            embeddings_store.upsert_thumbnails_batch(self.db, batch)
 
         duration = datetime.datetime.now().timestamp() - start
         self.image_inference_speed.update(duration / len(valid_ids))
@@ -284,16 +268,8 @@ class Embeddings:
         embedding = self.text_embedding([description])[0]
 
         if upsert:
-            # PostgreSQL spike: SQLite-only path (sqlite-vec virtual table).
-            # PG port: replace with INSERT … ON CONFLICT (id) DO UPDATE …
-            # against a pgvector-backed table. Deferred.
-            self.db.execute_sql(
-                """
-                INSERT OR REPLACE INTO vec_descriptions(id, description_embedding)
-                VALUES(?, ?)
-                """,
-                (event_id, serialize(embedding)),
-            )
+            # Backend-agnostic: see frigate.db.embeddings_store.
+            embeddings_store.upsert_description(self.db, event_id, embedding)
 
         self.text_inference_speed.update(datetime.datetime.now().timestamp() - start)
         self.text_eps.update()
@@ -312,23 +288,13 @@ class Embeddings:
 
         if upsert:
             ids = list(event_descriptions.keys())
-            items = []
-
+            batch: list[tuple[str, bytes]] = []
             for i in range(len(ids)):
-                items.append(ids[i])
-                items.append(serialize(embeddings[i]))
+                batch.append((ids[i], serialize(embeddings[i])))
                 self.text_eps.update()
 
-            # PostgreSQL spike: SQLite-only path (sqlite-vec virtual table).
-            # PG port: replace with INSERT … ON CONFLICT (id) DO UPDATE …
-            # against a pgvector-backed table. Deferred.
-            self.db.execute_sql(
-                """
-                INSERT OR REPLACE INTO vec_descriptions(id, description_embedding)
-                VALUES {}
-                """.format(", ".join(["(?, ?)"] * len(ids))),
-                items,
-            )
+            # Backend-agnostic: see frigate.db.embeddings_store.
+            embeddings_store.upsert_descriptions_batch(self.db, batch)
 
         self.text_inference_speed.update(datetime.datetime.now().timestamp() - start)
 
@@ -646,13 +612,11 @@ class Embeddings:
         elif trigger.type == "thumbnail":
             # For image triggers, trigger.data should be an image ID
             # Try to get embedding from vec_thumbnails table first
-            cursor = self.db.execute_sql(
-                "SELECT thumbnail_embedding FROM vec_thumbnails WHERE id = ?",
-                [trigger.data],
+            existing = embeddings_store.fetch_thumbnail_embedding(
+                self.db, trigger.data
             )
-            row = cursor.fetchone() if cursor else None
-            if row:
-                return row[0]  # Already in bytes format
+            if existing:
+                return existing  # Already in bytes format
             else:
                 logger.debug(
                     f"No thumbnail embedding found for image ID: {trigger.data}, generating from saved trigger thumbnail"

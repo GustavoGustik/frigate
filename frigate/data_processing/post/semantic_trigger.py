@@ -18,6 +18,7 @@ from frigate.comms.inter_process import InterProcessRequestor
 from frigate.config import FrigateConfig
 from frigate.const import CONFIG_DIR
 from frigate.data_processing.types import PostProcessDataEnum
+from frigate.db import embeddings_store
 from frigate.db.sqlitevecq import SqliteVecQueueDatabase
 from frigate.embeddings.embeddings import Embeddings
 from frigate.embeddings.util import ZScoreNormalization
@@ -110,26 +111,14 @@ class SemanticTriggerProcessor(PostProcessorApi):
             description_embedding = None
 
             if process_type == "image":
-                cursor = self.db.execute_sql(
-                    """
-                    SELECT thumbnail_embedding FROM vec_thumbnails WHERE id = ?
-                    """,
-                    [event_id],
-                )
-                row = cursor.fetchone() if cursor else None
-                if row:
-                    thumbnail_embedding = np.frombuffer(row[0], dtype=np.float32)
+                raw = embeddings_store.fetch_thumbnail_embedding(self.db, event_id)
+                if raw:
+                    thumbnail_embedding = np.frombuffer(raw, dtype=np.float32)
 
             if process_type == "text":
-                cursor = self.db.execute_sql(
-                    """
-                    SELECT description_embedding FROM vec_descriptions WHERE id = ?
-                    """,
-                    [event_id],
-                )
-                row = cursor.fetchone() if cursor else None
-                if row:
-                    description_embedding = np.frombuffer(row[0], dtype=np.float32)
+                raw = embeddings_store.fetch_description_embedding(self.db, event_id)
+                if raw:
+                    description_embedding = np.frombuffer(raw, dtype=np.float32)
 
             # Skip processing if we don't have any embeddings
             if thumbnail_embedding is None and description_embedding is None:

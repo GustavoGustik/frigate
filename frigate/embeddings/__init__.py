@@ -17,6 +17,7 @@ from frigate.comms.embeddings_updater import EmbeddingsRequestEnum, EmbeddingsRe
 from frigate.config import FrigateConfig
 from frigate.const import CONFIG_DIR, FACE_DIR, PROCESS_PRIORITY_HIGH
 from frigate.data_processing.types import DataProcessorMetrics
+from frigate.db import embeddings_store
 from frigate.db.sqlitevecq import SqliteVecQueueDatabase
 from frigate.models import Event
 from frigate.util.builtin import serialize
@@ -101,17 +102,9 @@ class EmbeddingsContext:
         self, query: Union[Event, str], event_ids: list[str] = None
     ) -> list[tuple[str, float]]:
         if query.__class__ == Event:
-            cursor = self.db.execute_sql(
-                """
-                SELECT thumbnail_embedding FROM vec_thumbnails WHERE id = ?
-                """,
-                [query.id],
-            )
-
-            row = cursor.fetchone() if cursor else None
-
-            if row:
-                query_embedding = row[0]
+            existing = embeddings_store.fetch_thumbnail_embedding(self.db, query.id)
+            if existing:
+                query_embedding = existing
             else:
                 # If no embedding found, generate it and return it
                 data = self.requestor.send_data(
@@ -133,30 +126,12 @@ class EmbeddingsContext:
 
             query_embedding = serialize(data)
 
-        sql_query = """
-            SELECT
-                id,
-                distance
-            FROM vec_thumbnails
-            WHERE thumbnail_embedding MATCH ?
-                AND k = 100
-        """
-
-        # Add the IN clause if event_ids is provided and not empty
-        # this is the only filter supported by sqlite-vec as of 0.1.3
-        # but it seems to be broken in this version
-        if event_ids:
-            sql_query += " AND id IN ({})".format(",".join("?" * len(event_ids)))
-
-        # order by distance DESC is not implemented in this version of sqlite-vec
-        # when it's implemented, we can use cosine similarity
-        sql_query += " ORDER BY distance"
-
-        parameters = [query_embedding] + event_ids if event_ids else [query_embedding]
-
-        results = self.db.execute_sql(sql_query, parameters).fetchall()
-
-        return results
+        return embeddings_store.search_thumbnail(
+            self.db,
+            query_embedding,
+            k=100,
+            event_ids=event_ids,
+        )
 
     def search_description(
         self, query_text: str, event_ids: list[str] = None
@@ -170,31 +145,12 @@ class EmbeddingsContext:
 
         query_embedding = serialize(data)
 
-        # Prepare the base SQL query
-        sql_query = """
-            SELECT
-                id,
-                distance
-            FROM vec_descriptions
-            WHERE description_embedding MATCH ?
-                AND k = 100
-        """
-
-        # Add the IN clause if event_ids is provided and not empty
-        # this is the only filter supported by sqlite-vec as of 0.1.3
-        # but it seems to be broken in this version
-        if event_ids:
-            sql_query += " AND id IN ({})".format(",".join("?" * len(event_ids)))
-
-        # order by distance DESC is not implemented in this version of sqlite-vec
-        # when it's implemented, we can use cosine similarity
-        sql_query += " ORDER BY distance"
-
-        parameters = [query_embedding] + event_ids if event_ids else [query_embedding]
-
-        results = self.db.execute_sql(sql_query, parameters).fetchall()
-
-        return results
+        return embeddings_store.search_description(
+            self.db,
+            query_embedding,
+            k=100,
+            event_ids=event_ids,
+        )
 
     def register_face(self, face_name: str, image_data: bytes) -> dict[str, Any]:
         return self.requestor.send_data(
@@ -214,12 +170,13 @@ class EmbeddingsContext:
         )
 
     def get_face_ids(self, name: str) -> list[str]:
-        sql_query = """
-            SELECT
-                id
-            FROM vec_descriptions
-            WHERE id LIKE ?
-        """
+        # Placeholder differs by backend (sqlite "?" vs psycopg2 "%s").
+        # vec_descriptions is a regular table on PG and the sqlite-vec
+        # virtual table on SQLite; both accept this LIKE query identically.
+        placeholder = "%s" if "Postgresql" in type(self.db).__name__ else "?"
+        sql_query = (
+            "SELECT id FROM vec_descriptions WHERE id LIKE " + placeholder
+        )
 
         return self.db.execute_sql(sql_query, (f"%{name}%",)).fetchall()
 

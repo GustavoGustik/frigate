@@ -58,6 +58,7 @@ from frigate.api.defs.tags import Tags
 from frigate.comms.event_metadata_updater import EventMetadataTypeEnum
 from frigate.config.classification import ObjectClassificationType
 from frigate.const import CLIPS_DIR, TRIGGER_DIR
+from frigate.db import embeddings_store
 from frigate.embeddings import EmbeddingsContext
 from frigate.models import Event, ReviewSegment, Timeline, Trigger
 from frigate.track.object_processing import TrackedObject
@@ -1926,18 +1927,11 @@ def create_trigger_embedding(
                 )
 
             # Try to reuse existing embedding from database
-            cursor = context.db.execute_sql(
-                """
-                SELECT thumbnail_embedding FROM vec_thumbnails WHERE id = ?
-                """,
-                [body.data],
+            existing = embeddings_store.fetch_thumbnail_embedding(
+                context.db, body.data
             )
-
-            row = cursor.fetchone() if cursor else None
-
-            if row:
-                query_embedding = row[0]
-                embedding = np.frombuffer(query_embedding, dtype=np.float32)
+            if existing:
+                embedding = np.frombuffer(existing, dtype=np.float32)
             else:
                 # Generate new embedding
                 embedding = context.generate_image_embedding(
