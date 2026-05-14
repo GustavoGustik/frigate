@@ -62,8 +62,18 @@ def make_db(
                 "PostgreSQL support requires `psycopg2-binary` and "
                 "`playhouse.pool`. Add them to requirements before enabling."
             ) from e
+        # playhouse.db_url forwards unknown kwargs (max_connections, etc.)
+        # to ``psycopg2.connect()``, which rejects them. To get pooled+ext
+        # behaviour we must promote the URL scheme. We rewrite
+        #   postgres://     -> postgresqlext+pool://
+        #   postgresql://   -> postgresqlext+pool://
+        #   psql://         -> postgresqlext+pool://
+        # so peewee selects ``PooledPostgresqlExtDatabase`` and routes the
+        # pool-only kwargs to its constructor instead of libpq.
+        parsed = urlparse(cfg.url)
+        pooled_url = parsed._replace(scheme="postgresqlext+pool").geturl()
         db = peewee_connect(
-            cfg.url,
+            pooled_url,
             max_connections=16,
             stale_timeout=300,
             register_hstore=False,
@@ -111,7 +121,7 @@ def make_migration_db(cfg: DatabaseConfig):
         from playhouse.postgres_ext import PostgresqlExtDatabase  # noqa: F401
 
         parsed = urlparse(cfg.url)
-        return PostgresqlExtDatabase(
+        db = PostgresqlExtDatabase(
             parsed.path.lstrip("/"),
             user=parsed.username,
             password=parsed.password,
@@ -119,7 +129,40 @@ def make_migration_db(cfg: DatabaseConfig):
             port=parsed.port or 5432,
             autorollback=True,
         )
+        prepare_postgres_for_migrations(db)
+        return db
     # SQLite path: existing behaviour.
     from playhouse.sqlite_ext import SqliteExtDatabase
 
     return SqliteExtDatabase(cfg.path)
+
+
+def prepare_postgres_for_migrations(db) -> None:
+    """
+    Frigate's migration files use SQLite-flavoured DDL — types like
+    ``DATETIME``, ``JSON``, and ``REAL`` are SQLite-specific spellings.
+    PostgreSQL doesn't know ``DATETIME``; the others happen to match real
+    PG types (``json``, ``real``) but are inconsistent.
+
+    Rather than fork every migration to branch on backend, register
+    PG ``DOMAIN`` types that alias the SQLite spellings to their PG
+    equivalents. This makes every existing ``CREATE TABLE ...
+    "ts" DATETIME ...`` statement work unchanged.
+
+    ``CREATE DOMAIN IF NOT EXISTS`` was added in PG 17, so we issue a
+    DO block instead for compatibility back to PG 10.
+    """
+    db.connect(reuse_if_open=True)
+    db.execute_sql(
+        """
+        DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'datetime') THEN
+                CREATE DOMAIN datetime AS timestamp;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'blob') THEN
+                CREATE DOMAIN blob AS bytea;
+            END IF;
+        END $$;
+        """
+    )
+    db.commit()
